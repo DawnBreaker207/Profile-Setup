@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
-set -euo pipefail  # Stop script immediately if any command fails
-
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ==============================================================
+#  Ubuntu Desktop Setup Script
+#  Usage: wget -qO- https://raw.githubusercontent.com/.../setup.sh | bash
+#         curl -sSL https://raw.githubusercontent.com/.../setup.sh | bash
+# ==============================================================
+set -eo pipefail  # Stop on error, but allow unset variables (needed for pipe execution)
 
 echo "======================================"
 echo "  Ubuntu Desktop Setup"
 echo "======================================"
 
 
-# ── SECTION 1: SYSTEM UPDATE ──────────────────────────────
+# ── COLLECT USER INPUT ────────────────────────────────────
 echo ""
+echo "==> Configuration (press Enter to skip any field)"
+echo ""
+
+read -rp "  Git name        : " GIT_NAME
+read -rp "  Git email       : " GIT_EMAIL
+read -rp "  GitHub username : " GITHUB_USERNAME
+read -rp "  SSH hostname    : " SSH_HOST
+read -rp "  SSH username    : " SSH_USER
+
+echo ""
+
+
+# ── SECTION 1: SYSTEM UPDATE ──────────────────────────────
 echo "==> [1/8] Updating system..."
 
 sudo apt update && sudo apt upgrade -y
@@ -41,7 +57,6 @@ sudo apt install -y \
 echo ""
 echo "==> [3/8] Installing Zsh + Oh My Zsh + Powerlevel10k..."
 
-# Install Zsh and set as default shell
 if ! command -v zsh &>/dev/null; then
   sudo apt install -y zsh
 fi
@@ -141,9 +156,9 @@ ZSHRC
   echo "  ✓ .zshrc created"
 fi
 
-# Set Zsh as default shell
+# Set Zsh as default shell using sudo to avoid PAM password prompt in pipe mode
 if [ "$SHELL" != "$(which zsh)" ]; then
-  chsh -s "$(which zsh)"
+  sudo chsh -s "$(which zsh)" "$USER"
   echo "  ✓ Default shell changed to Zsh (takes effect after re-login)"
 fi
 
@@ -153,13 +168,11 @@ echo ""
 echo "==> [4/8] Installing Docker..."
 
 if ! command -v docker &>/dev/null; then
-  # Add Docker's official GPG key to verify packages
   sudo install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
     | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
   sudo chmod a+r /etc/apt/keyrings/docker.gpg
 
-  # Add Docker's official apt repository
   echo \
     "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
     https://download.docker.com/linux/ubuntu \
@@ -174,7 +187,6 @@ if ! command -v docker &>/dev/null; then
     docker-buildx-plugin \
     docker-compose-plugin
 
-  # Allow running docker without sudo
   sudo usermod -aG docker "$USER"
   echo "  ✓ Docker installed"
 else
@@ -216,10 +228,9 @@ fi
 echo ""
 echo "==> [7/8] Installing Snap apps..."
 
-# Helper: install a snap package only if not already installed
 install_snap() {
   local pkg="$1"
-  local flag="${2:-}"  # optional flag e.g. --classic (see README)
+  local flag="${2:-}"
   if ! snap list "$pkg" &>/dev/null; then
     sudo snap install "$pkg" $flag
     echo "  ✓ Installed: $pkg"
@@ -242,7 +253,6 @@ if [ ! -d "$HOME/.nvm" ]; then
   echo "  ✓ NVM installed"
 fi
 
-# Load NVM into current shell session so we can use it right away
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 
@@ -257,30 +267,72 @@ if ! command -v ng &>/dev/null; then
 fi
 
 
-# ── DOTFILES: COPY CONFIG FILES ──────────────────────────
+# ── GIT CONFIG ────────────────────────────────────────────
 echo ""
-echo "==> Copying config files..."
+echo "==> Setting up Git config..."
 
-# Helper: copy a file, auto-backup if destination already exists
-copy_file() {
-  local src="$1"
-  local dest="$2"
-  if [ -f "$src" ]; then
-    [ -f "$dest" ] && mv "$dest" "$dest.bak.$(date +%s)"
-    cp "$src" "$dest"
-    echo "  ✓ Copied: $dest"
+if [ -n "$GIT_NAME" ] && [ -n "$GIT_EMAIL" ]; then
+  if [ -f "$HOME/.gitconfig" ]; then
+    read -rp "  .gitconfig already exists. Overwrite? (y/N): " overwrite_git
+    if [[ "$overwrite_git" =~ ^[Yy]$ ]]; then
+      cp "$HOME/.gitconfig" "$HOME/.gitconfig.bak.$(date +%s)"
+      WRITE_GIT=true
+    else
+      WRITE_GIT=false
+    fi
+  else
+    WRITE_GIT=true
   fi
-}
 
-copy_file "$DOTFILES_DIR/dotfiles/.gitconfig" "$HOME/.gitconfig"
-copy_file "$DOTFILES_DIR/dotfiles/.zshrc"     "$HOME/.zshrc"
+  if [ "${WRITE_GIT:-false}" = true ]; then
+    cat > "$HOME/.gitconfig" << GITCONFIG
+[user]
+	name = $GIT_NAME
+	email = $GIT_EMAIL
+[credential]
+	helper = store
+[core]
+	autocrlf = input
+GITCONFIG
+    echo "  ✓ .gitconfig created"
+  fi
+else
+  echo "  ! Skipped (no Git name/email provided)"
+fi
 
-# Copy SSH config only (never copy private key from repo)
-if [ -f "$DOTFILES_DIR/dotfiles/ssh_config" ]; then
+
+# ── SSH CONFIG ────────────────────────────────────────────
+echo ""
+echo "==> Setting up SSH config..."
+
+if [ -n "$SSH_HOST" ] && [ -n "$SSH_USER" ]; then
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  cp "$DOTFILES_DIR/dotfiles/ssh_config" "$HOME/.ssh/config"
-  chmod 600 "$HOME/.ssh/config"
-  echo "  ✓ SSH config copied"
+
+  if [ -f "$HOME/.ssh/config" ]; then
+    read -rp "  SSH config already exists. Overwrite? (y/N): " overwrite_ssh
+    if [[ "$overwrite_ssh" =~ ^[Yy]$ ]]; then
+      cp "$HOME/.ssh/config" "$HOME/.ssh/config.bak.$(date +%s)"
+      WRITE_SSH=true
+    else
+      WRITE_SSH=false
+    fi
+  else
+    WRITE_SSH=true
+  fi
+
+  if [ "${WRITE_SSH:-false}" = true ]; then
+    cat > "$HOME/.ssh/config" << SSHCONFIG
+Host $SSH_HOST
+  HostName $SSH_HOST
+  User $SSH_USER
+  IdentityFile ~/.ssh/id_ed25519
+  ProxyCommand cloudflared access ssh --hostname %h
+SSHCONFIG
+    chmod 600 "$HOME/.ssh/config"
+    echo "  ✓ SSH config created"
+  fi
+else
+  echo "  ! Skipped (no SSH hostname/username provided)"
 fi
 
 
@@ -288,13 +340,19 @@ fi
 echo ""
 echo "==> Installing VS Code extensions..."
 
-if command -v code &>/dev/null && [ -f "$DOTFILES_DIR/vscode-extensions.txt" ]; then
-  while IFS= read -r ext; do
-    code --install-extension "$ext" --force 2>/dev/null
-  done < "$DOTFILES_DIR/vscode-extensions.txt"
-  echo "  ✓ Extensions installed"
+if [ -n "$GITHUB_USERNAME" ] && command -v code &>/dev/null; then
+  EXT_URL="https://raw.githubusercontent.com/$GITHUB_USERNAME/Profile-Setup/main/vscode-extensions.txt"
+  if curl -fsSL "$EXT_URL" -o /tmp/vscode-extensions.txt 2>/dev/null; then
+    while IFS= read -r ext; do
+      code --install-extension "$ext" --force 2>/dev/null
+    done < /tmp/vscode-extensions.txt
+    rm /tmp/vscode-extensions.txt
+    echo "  ✓ Extensions installed"
+  else
+    echo "  ! Could not fetch vscode-extensions.txt from GitHub"
+  fi
 else
-  echo "  ! Skipping (VS Code not found or vscode-extensions.txt missing)"
+  echo "  ! Skipped (no GitHub username provided or VS Code not found)"
 fi
 
 
@@ -312,7 +370,7 @@ echo "  Setup complete!"
 echo ""
 echo "  Manual steps remaining:"
 echo "  1. SSH private key: copy id_ed25519 to ~/.ssh/ manually"
-echo "  2. Re-login for Docker to work without sudo + Zsh as default shell"
+echo "  2. Re-login for Docker + Zsh to take effect"
 echo "  3. Set terminal font to 'MesloLGS NF' for Powerlevel10k icons"
 echo "  4. Run 'p10k configure' to set up your Powerlevel10k style"
 echo "======================================"
