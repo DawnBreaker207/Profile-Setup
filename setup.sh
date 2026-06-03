@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# ==============================================================
-#  Ubuntu Desktop Setup Script
-#  Usage: wget -qO- https://raw.githubusercontent.com/.../setup.sh | bash
-#         curl -sSL https://raw.githubusercontent.com/.../setup.sh | bash
-# ==============================================================
 set -eo pipefail  # Stop on error, but allow unset variables (needed for pipe execution)
 
 echo "======================================"
@@ -12,15 +7,28 @@ echo "======================================"
 
 
 # ── COLLECT USER INPUT ────────────────────────────────────
+# Read from /dev/tty so input works even when piped via wget | bash
 echo ""
 echo "==> Configuration (press Enter to skip any field)"
 echo ""
 
-read -rp "  Git name        : " GIT_NAME
-read -rp "  Git email       : " GIT_EMAIL
-read -rp "  GitHub username : " GITHUB_USERNAME
-read -rp "  SSH hostname    : " SSH_HOST
-read -rp "  SSH username    : " SSH_USER
+ask() { printf "  %s: " "$1"; }
+
+ask "Git name"
+read -r GIT_NAME < /dev/tty
+
+ask "Git email"
+read -r GIT_EMAIL < /dev/tty
+
+ask "GitHub username"
+read -r GITHUB_USERNAME < /dev/tty
+
+ask "SSH hostname (e.g. ssh.example.com)"
+read -r SSH_HOST < /dev/tty
+
+ask "SSH username (default: $USER)"
+read -r SSH_USER < /dev/tty
+SSH_USER="${SSH_USER:-$USER}"
 
 echo ""
 
@@ -240,7 +248,7 @@ install_snap() {
 }
 
 install_snap code        --classic
-install_snap dbeaver-ce
+install_snap dbeaver-ce  --classic
 install_snap postman
 
 
@@ -273,7 +281,8 @@ echo "==> Setting up Git config..."
 
 if [ -n "$GIT_NAME" ] && [ -n "$GIT_EMAIL" ]; then
   if [ -f "$HOME/.gitconfig" ]; then
-    read -rp "  .gitconfig already exists. Overwrite? (y/N): " overwrite_git
+    ask "  .gitconfig already exists. Overwrite? (y/N)"
+    read -r overwrite_git < /dev/tty
     if [[ "$overwrite_git" =~ ^[Yy]$ ]]; then
       cp "$HOME/.gitconfig" "$HOME/.gitconfig.bak.$(date +%s)"
       WRITE_GIT=true
@@ -305,11 +314,12 @@ fi
 echo ""
 echo "==> Setting up SSH config..."
 
-if [ -n "$SSH_HOST" ] && [ -n "$SSH_USER" ]; then
+if [ -n "$SSH_HOST" ]; then
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 
   if [ -f "$HOME/.ssh/config" ]; then
-    read -rp "  SSH config already exists. Overwrite? (y/N): " overwrite_ssh
+    ask "  SSH config already exists. Overwrite? (y/N)"
+    read -r overwrite_ssh < /dev/tty
     if [[ "$overwrite_ssh" =~ ^[Yy]$ ]]; then
       cp "$HOME/.ssh/config" "$HOME/.ssh/config.bak.$(date +%s)"
       WRITE_SSH=true
@@ -329,10 +339,10 @@ Host $SSH_HOST
   ProxyCommand cloudflared access ssh --hostname %h
 SSHCONFIG
     chmod 600 "$HOME/.ssh/config"
-    echo "  ✓ SSH config created"
+    echo "  ✓ SSH config created for $SSH_HOST"
   fi
 else
-  echo "  ! Skipped (no SSH hostname/username provided)"
+  echo "  ! Skipped (no SSH hostname provided)"
 fi
 
 
@@ -375,7 +385,7 @@ echo "  3. Set terminal font to 'MesloLGS NF' for Powerlevel10k icons"
 echo "  4. Run 'p10k configure' to set up your Powerlevel10k style"
 echo "======================================"
 echo ""
-read -rp "Reboot now? (y/N): " do_reboot
+read -rp "Reboot now? (y/N): " do_reboot < /dev/tty
 if [[ "$do_reboot" =~ ^[Yy]$ ]]; then
   sudo reboot
 fi
